@@ -921,6 +921,27 @@ Menu_Config_ScrapingSource()
 ##########################################################################################
 
 
+# A word as the shell reads it back unchanged, whatever is in it: between
+# single quotes, each of its own as '\''.
+Shell_Quote () { # word
+    _sq=$1 _sq_out=
+    while :; do
+        case "$_sq" in
+            *\'*) _sq_out="$_sq_out${_sq%%\'*}'\\''" _sq=${_sq#*\'} ;;
+            *) break ;;
+        esac
+    done
+    printf "'%s'" "$_sq_out$_sq"
+}
+
+# One more job for the background scraping, which App/romscripts/Scraper.sh
+# runs once this menu has closed. The names are quoted: a game called
+# "Game $(reboot).zip" is a file to look for, not a command to run.
+Background_Job () { # source, console, game ("" for all of them)
+    printf '%s %s %s\n' "/mnt/SDCARD/.tmp_update/script/scraper/scrap_$1.sh" \
+        "$(Shell_Quote "$2")" "$(Shell_Quote "$3")" >> /tmp/scraper_script.sh
+}
+
 Launch_Scraping ()
 {
     touch /tmp/stay_awake
@@ -966,7 +987,7 @@ Launch_Scraping ()
 
     if [ "$Screenscraper_enabled" = "true" ]; then
         if [ "$ScrapeInBackground" = "true" ]; then
-            echo "/mnt/SDCARD/.tmp_update/script/scraper/scrap_screenscraper.sh $CurrentSystem" \"$onerom\" >>/tmp/scraper_script.sh
+            Background_Job screenscraper "$CurrentSystem" "$onerom"
         else
             SCRAPER_NEXT=$(scraper_next_after screenscraper)
             run_scraper /mnt/SDCARD/.tmp_update/script/scraper/scrap_screenscraper.sh $CurrentSystem "$onerom"
@@ -976,7 +997,7 @@ Launch_Scraping ()
 
     if [ "$Launchbox_enabled" = "true" ]; then
         if [ "$ScrapeInBackground" = "true" ]; then
-            echo "/mnt/SDCARD/.tmp_update/script/scraper/scrap_launchbox.sh $CurrentSystem" \"$onerom\" >>/tmp/scraper_script.sh
+            Background_Job launchbox "$CurrentSystem" "$onerom"
         else
             SCRAPER_NEXT=$(scraper_next_after launchbox)
             run_scraper /mnt/SDCARD/.tmp_update/script/scraper/scrap_launchbox.sh $CurrentSystem "$onerom"
@@ -986,7 +1007,7 @@ Launch_Scraping ()
     
     if [ "$Retroarch_enabled" = "true" ]; then
         if [ "$ScrapeInBackground" = "true" ]; then
-            echo "/mnt/SDCARD/.tmp_update/script/scraper/scrap_retroarch.sh $CurrentSystem" \"$onerom\" >>/tmp/scraper_script.sh
+            Background_Job retroarch "$CurrentSystem" "$onerom"
         else
             SCRAPER_NEXT=
             run_scraper /mnt/SDCARD/.tmp_update/script/scraper/scrap_retroarch.sh $CurrentSystem "$onerom"
@@ -1298,7 +1319,7 @@ Scrape_Favorites ()
                     retroarch) [ "$Retroarch_enabled" = "true" ] || continue ;;
                 esac
                 if [ "$ScrapeInBackground" = "true" ]; then
-                    echo "$sdir/scrap_$src.sh $fsys \"$from\"" >> /tmp/scraper_script.sh
+                    Background_Job "$src" "$fsys" "$from"
                 else
                     "$sdir/scrap_$src.sh" "$fsys" "$from"
                     # The account question once, not for every game
@@ -1398,7 +1419,7 @@ Scrape_All_Consoles ()
                     retroarch) [ "$Retroarch_enabled" = "true" ] || continue ;;
                 esac
                 if [ "$ScrapeInBackground" = "true" ]; then
-                    echo "$sdir/scrap_$src.sh $csys \"\"" >> /tmp/scraper_script.sh
+                    Background_Job "$src" "$csys" ""
                 else
                     "$sdir/scrap_$src.sh" "$csys" ""
                     # The account question once, not for every console

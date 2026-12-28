@@ -19,6 +19,11 @@
 # is updated too, when the app is installed. A few text settings (RetroArch
 # menu title, AdvanceMENU and PCSX menu accents) are switched with sed so the
 # user's other settings stay untouched.
+#
+# A theme is only pictures, often downloaded: of its "system" folder, only
+# the files that have an original in system-skin-default are used (see
+# copy_skin). Its folder used to be copied whole, wherever it pointed: a
+# theme could replace runtime.sh or an app's launch.sh, which run as root.
 
 SDROOT=${SDROOT:-/mnt/SDCARD}
 DEFAULTS=$SDROOT/.tmp_update/res/system-skin-default
@@ -33,12 +38,15 @@ ADVMENU_THEME=9e2c45
 PCSX_ONION=8526eb
 PCSX_THEME=9e2c45
 
-# Copy every file of a skin folder to its place on the SD card. Files whose
+# Copy the files of a skin folder to their places on the SD card: only those
+# that have an original in system-skin-default. Any other file is not system
+# artwork, and could not be put back when the theme changes. Files whose
 # folder does not exist (an app that is not installed) are skipped.
 copy_skin() { # skin_root
     [ -d "$1" ] || return 0
     (cd "$1" && find . -type f) | while IFS= read -r rel; do
         rel=${rel#./}
+        [ -f "$DEFAULTS/$rel" ] || continue
         dst="$SDROOT/$rel"
         [ -d "$(dirname "$dst")" ] && cp -f "$1/$rel" "$dst"
         case "$rel" in

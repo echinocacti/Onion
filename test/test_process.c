@@ -318,6 +318,40 @@ TEST(read_first_line_drops_half_a_line_on_time_out) {
     ASSERT_STREQ("", buf);
 }
 
+/* ---- process_run_wait ---- */
+
+/* The Theme Switcher gives its scripts the theme's path this way: a folder
+ * name with a command in it must arrive as it is, and not be run. */
+TEST(process_run_wait_names_are_not_run) {
+    char dir[] = "/tmp/onion_prw_XXXXXX";
+    ASSERT_NOT_NULL(mkdtemp(dir));
+    char script[64], out[64], ran[64], name[256], got[256] = "";
+    snprintf(script, sizeof(script), "%s/s.sh", dir);
+    snprintf(out, sizeof(out), "%s/out", dir);
+    snprintf(ran, sizeof(ran), "%s/ran", dir);
+    snprintf(name, sizeof(name), "/Themes/It's $(touch %s) `touch %s` \"; touch %s; \"/", ran, ran, ran);
+
+    FILE *fp = fopen(script, "w");
+    ASSERT_NOT_NULL(fp);
+    fputs("printf '%s' \"$1\" > \"$2\"\nexit 3\n", fp);
+    fclose(fp);
+
+    char *argv[] = {"sh", script, name, out, NULL};
+    ASSERT_EQ(process_run_wait(argv), 3);
+
+    fp = fopen(out, "r");
+    ASSERT_NOT_NULL(fp);
+    ASSERT_NOT_NULL(fgets(got, sizeof(got), fp));
+    fclose(fp);
+    ASSERT_STREQ(got, name);
+    ASSERT_NE(access(ran, F_OK), 0);
+
+    remove(script);
+    remove(out);
+    remove(ran);
+    rmdir(dir);
+}
+
 int main(void)
 {
     printf("\n=== process.h Unit Tests ===\n\n");
@@ -346,6 +380,7 @@ int main(void)
     RUN_TEST(process_spawn_then_reap_waits_for_the_program);
     RUN_TEST(process_reap_gives_up_after_its_time);
     RUN_TEST(process_spawn_detached_runs_program);
+    RUN_TEST(process_run_wait_names_are_not_run);
 
     {
         char tool[64];

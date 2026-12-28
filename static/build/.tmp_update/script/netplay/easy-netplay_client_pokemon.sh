@@ -18,6 +18,7 @@ SaveFromGambatte=0
 ## Source global utils
 logfile=pokemon_link
 . $sysdir/script/log.sh
+. "$sysdir/script/netplay/netplay_ftp.sh"
 program=$(basename "$0" .sh)
 
 export CurDate=$(date +%Y%m%d_%H%M%S)
@@ -159,7 +160,7 @@ backup_and_send_save() {
 
 }
 
-# Wait for the host to tell us it's ready, this happens just before it starts its RA session and we look in /tmp for a file indicator (file removed in host script cleanup)
+# Wait for the host to tell us it's ready, this happens just before it starts its RA session and we look in the inbox for a file indicator
 wait_for_host() {
 
     local counter=0
@@ -168,10 +169,10 @@ wait_for_host() {
     while true; do
         sync
         check_stop
-        for file in /tmp/host_ready; do
+        for file in "$netplay_inbox/host_ready"; do
             if [ -f "$file" ]; then
                 build_infoPanel_and_log "Message from host" "Setup complete"
-                rm /tmp/host_ready # be ready for the second use of host_ready flag
+                rm "$netplay_inbox/host_ready" # be ready for the second use of host_ready flag
                 break 2
             fi
         done
@@ -245,7 +246,7 @@ wait_for_whole_file() { # file
 # Go into a waiting state for the host to return the save (If you don't call this you don't retransfer the saves - Users cannot under any circumstances miss this function)
 wait_for_save_return() {
     build_infoPanel_and_log "Syncing" "Waiting for host to be ready for save sync\nClose the game on the other console (MENU)"
-    received_save="/tmp/$(basename "$save_file_matched")_rcvd"
+    received_save="$netplay_inbox/$(basename "$save_file_matched")_rcvd"
     # Not the save of a session before this one
     rm -f "$received_save"
     notify_peer "ready_to_receive"
@@ -254,7 +255,7 @@ wait_for_save_return() {
     sync
 
     while true; do
-        for file in /tmp/ready_to_send; do
+        for file in "$netplay_inbox/ready_to_send"; do
             if [ -f "$file" ]; then
                 build_infoPanel_and_log "Message from Host" "Host is ready to send save"
                 log "Received notification \n Host is ready to send the save"
@@ -316,12 +317,10 @@ cleanup() {
 
     # Remove some files we prepared and received
     log "Removing stale files"
-    rm "/tmp/host_ready"
-    rm "/tmp/ready_to_send"
     rm "/tmp/ready_to_receive"
-    rm -f "/tmp/$(basename "$save_file_matched")_rcvd"
     rm "/tmp/MISSING.srm"
     rm "/tmp/stop_now"
+    rm -rf "$netplay_ftp_root"
     rm "/tmp/wpa_supplicant.conf_bk"
     rm "/mnt/SDCARD/RetroArch/retroarch.cookie.client"
     rm "/mnt/SDCARD/RetroArch/retroarch.cookie"
@@ -375,7 +374,7 @@ notify_stop() {
 # Check stop, if the client tells us to stop we will.
 check_stop() {
     sync
-    if [ -e "/tmp/stop_now" ]; then
+    if [ -e "$netplay_inbox/stop_now" ]; then
         build_infoPanel_and_log "Message from client" "The host has had a problem setting up the session"
         sleep 2
         cleanup
@@ -670,18 +669,19 @@ sync_file() {
 
 }
 
-# We'll need FTP to transfer files
+# We'll need FTP to transfer files. Only the session's are on it (netplay_ftp.sh)
 start_ftp() {
     if is_running bftpd; then
         log "FTP already running, killing to rebind"
-        bftpd_p=$(ps | grep bftpd | grep -v grep | awk '{for(i=4;i<=NF;++i) printf $i" "}')
         killall -9 bftpd
-        killall -9 tcpsvd
-        tcpsvd -E 0.0.0.0 21 ftpd -w / &
-    else
-        tcpsvd -E 0.0.0.0 21 ftpd -w / &
-        log "Starting FTP server"
     fi
+    if ! { netplay_ftp_share "$COOKIE_FILE" && netplay_ftp_share_game "$cookie_rom_path"; }; then
+        build_infoPanel_and_log "Error" "The game could not be prepared\nfor the other console."
+        sleep 2
+        cleanup
+    fi
+    log "Starting FTP server"
+    netplay_ftp_start
 }
 
 # Create a cookie with all the required info for the client. (client will use this cookie)

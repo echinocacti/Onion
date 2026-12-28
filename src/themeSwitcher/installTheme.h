@@ -11,6 +11,7 @@
 #include "utils/file.h"
 #include "utils/json.h"
 #include "utils/log.h"
+#include "utils/process.h"
 #include "utils/str.h"
 
 #include "themeListRescale.h"
@@ -183,19 +184,24 @@ void installNonDynamicElement(const char *theme_path, const char *image_name)
     }
 }
 
+// Run a script with the theme's path as its argument, and wait for it. The
+// path never goes through a command line: it holds the name of a folder that
+// comes with the theme, and a shell runs a $(...) in it, even in quotes.
+static void runThemeScript(const char *script, const char *theme_path)
+{
+    char *argv[] = {"sh", (char *)script, (char *)theme_path, NULL};
+    process_run_wait(argv);
+}
+
 void installTheme(char *theme_path, bool apply_icons)
 {
     system("/mnt/SDCARD/.tmp_update/bin/mainUiBatPerc --restore");
 
     if (strstr(theme_path, "/.previews/") != NULL) {
-        char cmd[STR_MAX * 2];
-        snprintf(cmd, STR_MAX * 2 - 1,
-                 SCRIPT_DIR "/themes_extract_theme.sh \"%s\"", theme_path);
+        runThemeScript(SCRIPT_DIR "/themes_extract_theme.sh", theme_path);
+        sync();
 
         sprintf(theme_path, THEMES_DIR "/%s/", basename(theme_path));
-
-        system(cmd);
-        sync();
     }
 
     // change theme setting
@@ -221,24 +227,19 @@ void installTheme(char *theme_path, bool apply_icons)
 
     // Apps that load fixed files instead of theme images (Package Manager,
     // Search, Quick Guide, ...) follow the theme through its "system" folder.
-    char skin_cmd[STR_MAX * 2 + 64];
-    snprintf(skin_cmd, sizeof(skin_cmd), "sh " SCRIPT_DIR "/system_skin.sh \"%s\"",
-             theme_path);
-    system(skin_cmd);
+    runThemeScript(SCRIPT_DIR "/system_skin.sh", theme_path);
 
     // Accent colour (Tweaks > Look and feel): its images for Silky
     // RedOnion, removed for any other theme.
-    snprintf(skin_cmd, sizeof(skin_cmd), "sh " SCRIPT_DIR "/accent_color.sh \"%s\"",
-             theme_path);
-    system(skin_cmd);
+    runThemeScript(SCRIPT_DIR "/accent_color.sh", theme_path);
 
     // Settings icons the theme lacks (Wi-Fi, Themes, Tweaks on most themes),
     // made like its own in the profile overrides; the theme is not changed.
     // After the accent colour: its copies count as the theme's own icons.
     // Done here and not in Open MainUI, which shows the theme as it is
     // (robcodedev, 4.5.1).
-    snprintf(skin_cmd, sizeof(skin_cmd), BIN_DIR "/themeSettingsIcons \"%s\"", theme_path);
-    system(skin_cmd);
+    char *icons_argv[] = {BIN_DIR "/themeSettingsIcons", theme_path, NULL};
+    process_run_wait(icons_argv);
 
     // List icons sized for the game-list row count, as Tweaks > Game lists >
     // Layout does when its rows or resize option change.

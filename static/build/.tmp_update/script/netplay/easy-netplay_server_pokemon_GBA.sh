@@ -8,6 +8,7 @@ LD_LIBRARY_PATH="/lib:/config/lib:$miyoodir/lib:$sysdir/lib:$sysdir/lib/parasyte
 
 logfile=pokemon_link
 . $sysdir/script/log.sh
+. "$sysdir/script/netplay/netplay_ftp.sh"
 
 rm /tmp/stop_now
 host_rom="$1"
@@ -23,18 +24,15 @@ log "-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* Easy Netplay Pokemon Host GBA -*-*
 ##########
 
 # We'll need FTP for lightweight signaling - use the built in FTP, it allows us to curl (errors on bftpd re: path)
+# Only the inbox is on it (netplay_ftp.sh)
 start_ftp() {
 	check_stop
 	if is_running bftpd; then
 		log "FTP already running, killing to rebind"
-		bftpd_p=$(ps | grep bftpd | grep -v grep | awk '{for(i=4;i<=NF;++i) printf $i" "}')
 		killall -9 bftpd
-		killall -9 tcpsvd
-		tcpsvd -E 0.0.0.0 21 ftpd -w / &
-	else
-		tcpsvd -E 0.0.0.0 21 ftpd -w / &
-		log "Starting FTP server"
 	fi
+	log "Starting FTP server"
+	netplay_ftp_start
 }
 
 # Wait for a hit on the sta list for someone joining the hotspot
@@ -145,6 +143,7 @@ cleanup() {
 	# Remove some files we prepared and received
 	rm "/tmp/host_ready"
 	rm "/tmp/stop_now"
+	rm -rf "$netplay_ftp_root"
 	disable_flag hotspotState
 	rm "/tmp/dismiss_info_panel"
 	sync
@@ -166,7 +165,7 @@ notify_stop() {
 # Check stop, if the client tells us to stop we will.
 check_stop() {
 	sync
-	if [ -e "/tmp/stop_now" ]; then
+	if [ -e "$netplay_inbox/stop_now" ]; then
 		build_infoPanel_and_log "Message from client" "The client has had a problem joining the session."
 		sleep 2
 		cleanup
@@ -192,7 +191,7 @@ confirm_join_panel() {
 
 	sync
 
-	if [ -e "/tmp/stop_now" ]; then
+	if [ -e "$netplay_inbox/stop_now" ]; then
 		build_infoPanel_and_log "Message from client" "The client advises they don't have this rom \n Can't continue."
 		sleep 2
 		cleanup

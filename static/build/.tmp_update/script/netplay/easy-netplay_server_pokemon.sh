@@ -8,6 +8,7 @@ LD_LIBRARY_PATH="/lib:/config/lib:$miyoodir/lib:$sysdir/lib:$sysdir/lib/parasyte
 
 logfile=pokemon_link
 . $sysdir/script/log.sh
+. "$sysdir/script/netplay/netplay_ftp.sh"
 program=$(basename "$0" .sh)
 
 rm /tmp/stop_now
@@ -63,18 +64,20 @@ start_hotspot() {
 }
 
 # We'll need FTP to host the cookie to the client - use the built in FTP, it allows us to curl (errors on bftpd re: path)
+# Only the session's files are on it (netplay_ftp.sh)
 start_ftp() {
 	check_stop
 	if is_running bftpd; then
 		log "FTP already running, killing to rebind"
-		bftpd_p=$(ps | grep bftpd | grep -v grep | awk '{for(i=4;i<=NF;++i) printf $i" "}')
 		killall -9 bftpd
-		killall -9 tcpsvd
-		tcpsvd -E 0.0.0.0 21 ftpd -w / &
-	else
-		tcpsvd -E 0.0.0.0 21 ftpd -w / &
-		log "Starting FTP server"
 	fi
+	if ! { netplay_ftp_share "$COOKIE_FILE" && netplay_ftp_share "$netplaycore" && netplay_ftp_share_game "$cookie_rom_path"; }; then
+		build_infoPanel_and_log "Error" "The game could not be prepared\nfor the other console."
+		sleep 2
+		cleanup
+	fi
+	log "Starting FTP server"
+	netplay_ftp_start
 }
 
 # Create a cookie with all the required info for the client. (client will use this cookie)
@@ -204,7 +207,7 @@ client_save_get() {
 
 	while true; do
 		sync
-		for file in /tmp/*.srm; do
+		for file in "$netplay_inbox"/*.srm; do
 			if [ -f "$file" ]; then
 				if [ "$(basename "$file")" = "MISSING.srm" ]; then
 					build_infoPanel_and_log "Sync error" "Client advises they don't have a save file. \n Cannot continue."
@@ -424,7 +427,7 @@ client_wait_for_save_return() {
 	sync
 
 	while true; do
-		for file in /tmp/ready_to_receive; do
+		for file in "$netplay_inbox/ready_to_receive"; do
 			if [ -f "$file" ]; then
 				build_infoPanel_and_log "Message from client" "Client is ready for the save"
 				break 2
@@ -486,9 +489,8 @@ cleanup() {
 	fi
 	rm "$client_rom_clone"
 	rm "/tmp/ready_to_send"
-	rm "/tmp/ready_to_receive"
-	rm "/tmp/MISSING.srm"
 	rm "/tmp/stop_now"
+	rm -rf "$netplay_ftp_root"
 	disable_flag hotspotState
 	rm -f /mnt/SDCARD/RetroArch/retroarch.cookie /mnt/SDCARD/RetroArch/retroarch.cookie.client /mnt/SDCARD/RetroArch/retroarch.cookie_old
 	rm "/tmp/dismiss_info_panel"
@@ -540,7 +542,7 @@ notify_stop() {
 # Check stop, if the client tells us to stop we will.
 check_stop() {
 	sync
-	if [ -e "/tmp/stop_now" ]; then
+	if [ -e "$netplay_inbox/stop_now" ]; then
 		build_infoPanel_and_log "Message from client" "The client has had a problem joining the session."
 		sleep 2
 		cleanup
@@ -576,7 +578,7 @@ confirm_join_panel() {
 
 	sync
 
-	if [ -e "/tmp/stop_now" ]; then
+	if [ -e "$netplay_inbox/stop_now" ]; then
 		build_infoPanel_and_log "Message from client" "The client advises they don't have this rom \n Can't continue."
 		sleep 2
 		cleanup

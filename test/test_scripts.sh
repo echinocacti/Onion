@@ -5675,6 +5675,26 @@ check "onion: state cleared" test ! -e "$sd/.tmp_update/config/.systemSkin"
 echo custom > "$sd/App/PackageManager/res/bgApp.png"
 apply_system_skin "$sd/Themes/DiMo/"
 check "no skin applied: switching between plain themes copies nothing" test "$(cat "$sd/App/PackageManager/res/bgApp.png")" = custom
+
+# A theme is pictures, often downloaded: anything else in its "system" folder
+# was copied over the card too, scripts that run as root at the next boot
+bad="$sd/Themes/Bad/system"
+mkdir -p "$bad/.tmp_update/script" "$bad/App/Onion_Manual" "$bad/App/PackageManager/res" \
+    "$bad/App/PackageManager/data/App/Quick Guide/App/Onion_Manual" "$sd/.tmp_update/script"
+for f in .tmp_update/runtime.sh .tmp_update/script/new.sh App/Onion_Manual/launch.sh App/PackageManager/res/other.png \
+    "App/PackageManager/data/App/Quick Guide/App/Onion_Manual/launch.sh" App/PackageManager/res/bgApp.png; do
+    echo bad > "$bad/$f"
+done
+echo onion > "$sd/.tmp_update/runtime.sh"
+echo onion > "$sd/App/Onion_Manual/launch.sh"
+echo onion > "$sd/App/PackageManager/data/App/Quick Guide/App/Onion_Manual/launch.sh"
+apply_system_skin "$sd/Themes/Bad/"
+check "a theme cannot replace runtime.sh" test "$(cat "$sd/.tmp_update/runtime.sh")" = onion
+check "nor add a script" test ! -e "$sd/.tmp_update/script/new.sh"
+check "nor an app's launch.sh" test "$(cat "$sd/App/Onion_Manual/launch.sh")" = onion
+check "nor a package's" test "$(cat "$sd/App/PackageManager/data/App/Quick Guide/App/Onion_Manual/launch.sh")" = onion
+check "nor leave a picture that could not be put back" test ! -e "$sd/App/PackageManager/res/other.png"
+check "its system artwork is used" test "$(cat "$sd/App/PackageManager/res/bgApp.png")" = bad
 unset SDROOT
 end
 
@@ -5685,6 +5705,8 @@ defaults="$ROOT/static/build/.tmp_update/res/system-skin-default"
 (cd "$defaults" && find . -type f | sort) > "$TMP/defaults"
 check "every crimson file has an Onion original" cmp -s "$TMP/theme" "$TMP/defaults"
 check "the set is not empty" test "$(wc -l < "$TMP/theme")" -gt 30
+# A theme can replace any file that has an original here: pictures and texts only
+check "nothing in it that runs" test "$(grep -vc '\.png$\|\.txt$' "$TMP/defaults")" -eq 0
 # The originals must be the files the build ships in those places.
 source_of() { # path on the SD card -> source file in this repository
     case "$1" in
@@ -5704,6 +5726,8 @@ while IFS= read -r rel; do
 done < "$TMP/defaults"
 check "originals match the shipped files" test $mismatch -eq 0
 check "themeSwitcher runs the script" grep -q 'system_skin.sh' "$ROOT/src/themeSwitcher/installTheme.h"
+# "Cool$(reboot)" is a folder name FAT accepts: no shell may read it
+check "the theme's path is never in a command line" test -z "$(grep -F '\"%s' "$ROOT/src/themeSwitcher/installTheme.h" | grep -v printf_debug)"
 end
 
 # ---- script/shellect.sh: START leaves the app without SIGKILL ----
@@ -13178,7 +13202,8 @@ else
 fi
 
 # C. client: the wait starts at 0, whatever hotspot_join.sh left in counter
-eval "$(extract_fn "$CLI" wait_for_save_return | sed "s#/tmp/#$TMP/t/#g")"
+netplay_inbox=$TMP/t # where the host's FTP uploads arrive
+eval "$(extract_fn "$CLI" wait_for_save_return)"
 rm -f "$TMP/panels"
 (
     pk_stubs
@@ -13218,8 +13243,9 @@ printf 'an earlier session' > "$TMP/t/s.srm_rcvd"
 host_step() { :; }
 check "client: nothing came back: the save on the card stays" test "$(srm_back)" = "before the trade"
 check "client: said failed" grep -q "Failed to merge" "$TMP/panels"
-check "client: cleanup removes the received file" sh -c 'sed -n "/^cleanup() {/,/^}/p" "$1" | grep -q "rm -f \"/tmp/.(basename"' _ "$CLI"
+check "client: cleanup removes the received file" sh -c 'sed -n "/^cleanup() {/,/^}/p" "$1" | grep -q "rm -rf \"\$netplay_ftp_root\""' _ "$CLI"
 unset -f wait_for_save_return wait_for_whole_file srm_back host_step
+unset netplay_inbox
 
 # D. client: a TGB Dual save replaced by the Gambatte one comes back
 S=$TMP/saves
@@ -13260,6 +13286,45 @@ for r in /mnt/SDCARD/.tmp_update/runtime.sh "/mnt/SDCARD/Roms/../.tmp_update/run
     check "host: refused: $r" test "$(pk_read "$r")" = STOP
 done
 unset -f rom_under_roms client_rom_ok client_read_cookie pk_read pk_stubs
+end
+
+# ---- Pokemon sessions: their FTP server shows a folder of its own, not the console ----
+
+begin pokemon_ftp_serves_only_the_session
+NPD="$ROOT/static/build/.tmp_update/script/netplay"
+tcpsvd() { echo "tcpsvd $*" >> "$TMP/calls"; }
+killall() { echo "killall $*" >> "$TMP/calls"; }
+. "$NPD/netplay_ftp.sh" # defines the real functions; the paths below are this test's
+netplay_ftp_root=$TMP/ftp netplay_inbox=$TMP/ftp/tmp
+sd=$TMP/sd
+mkdir -p "$sd/Roms/GB/Imgs" "$sd/Emu/GB"
+printf 'rom' > "$sd/Roms/GB/Red \$(x) [!].gb"
+netplay_ftp_start
+wait
+check "the server's root is the session's folder" has_line "$TMP/calls" "tcpsvd -E 0.0.0.0 21 ftpd -w $TMP/ftp"
+check "one of an earlier session is stopped first" sh -c 'head -n 1 "$1" | grep -q "^killall -9 tcpsvd ftpd$"' _ "$TMP/calls"
+check "it has an inbox, empty" test -d "$TMP/ftp/tmp" -a -z "$(ls -A "$TMP/ftp/tmp")"
+netplay_ftp_share_game "$sd/Roms/GB/Red \$(x) [!].gb"
+check "a game without a picture is given" test "$(cat "$TMP/ftp$sd/Roms/GB/Red \$(x) [!].gb")" = rom
+printf 'changed by the other console' > "$TMP/ftp$sd/Roms/GB/Red \$(x) [!].gb"
+check "a copy: the card's game stays" test "$(cat "$sd/Roms/GB/Red \$(x) [!].gb")" = rom
+# As Open MainUI's lists spell it: asked for in either way
+rm -rf "$TMP/ftp"
+netplay_ftp_share_game "$sd/Emu/GB/../../Roms/GB/Red \$(x) [!].gb"
+check "Emu/<console>/../../Roms: found under Roms" test -f "$TMP/ftp$sd/Roms/GB/Red \$(x) [!].gb"
+check "Emu/<console>/../../Roms: found as spelled" test -f "$TMP/ftp$sd/Emu/GB/../../Roms/GB/Red \$(x) [!].gb"
+! netplay_ftp_share_game "$sd/Roms/GB/none.gb" 2> /dev/null
+check "a game that cannot be copied is a failure" test $? -eq 0
+unset -f tcpsvd killall netplay_ftp_share netplay_ftp_share_game netplay_ftp_start
+unset netplay_ftp_root netplay_inbox
+for f in easy-netplay_server_pokemon.sh easy-netplay_client_pokemon.sh easy-netplay_server_pokemon_GBA.sh easy-netplay_client_pokemon_GBA.sh; do
+    check "$f: no server of its own" sh -c '! grep -n "tcpsvd -E" "$1"' _ "$NPD/$f"
+    check "$f: uses the session's" sh -c 'sed -n "/^start_ftp() {/,/^}/p" "$1" | grep -q "netplay_ftp_start$"' _ "$NPD/$f"
+    check "$f: cleanup removes the folder" sh -c 'sed -n "/^cleanup() {/,/^}/p" "$1" | grep -q "rm -rf \"\$netplay_ftp_root\""' _ "$NPD/$f"
+    # What the other console sends arrives in the inbox: /tmp holds only what this one sends
+    check "$f: messages are read in the inbox" sh -c '! grep -nE "(-e|-f|in) \"?/tmp/(stop_now|host_ready|ready_to|\*\.srm)" "$1"' _ "$NPD/$f"
+done
+check "killed by MENU: Netplay.sh removes the folder" grep -q '^rm -rf /tmp/netplay_ftp$' "$ROOT/static/build/App/romscripts/Netplay.sh"
 end
 
 # ---- Pokemon trade (GBA) host: the auto state is put away only after a session ----
@@ -15632,7 +15697,7 @@ end
 begin theme_settings_icons_wired
 IT="$ROOT/src/themeSwitcher/installTheme.h"
 INST="$ROOT/static/dist/miyoo/app/.tmp_update/install.sh"
-check "themeSwitcher runs it for the theme being applied" grep -q 'BIN_DIR "/themeSettingsIcons \\"%s\\"", theme_path' "$IT"
+check "themeSwitcher runs it for the theme being applied" grep -q 'BIN_DIR "/themeSettingsIcons", theme_path, NULL' "$IT"
 check "after the accent colour (its copies count as the theme's own)" sh -c "awk '/accent_color.sh/ { a = NR } /themeSettingsIcons/ { b = NR } END { exit !(a && b && a < b) }' '$IT'"
 check "a full update reapplies the theme (themeSwitcher --update)" grep -q 'themeSwitcher --update' "$INST"
 check "a system-only update runs it too" sh -c "grep -A3 'a system-only one here' '$INST' | grep -q 'bin/themeSettingsIcons'"
@@ -16238,7 +16303,6 @@ for f in scrap_screenscraper.sh scrap_launchbox.sh scrap_retroarch.sh; do
     check "$f: the loop goes through rom_files" grep -q '^for file in $(rom_files | progress_total); do$' "$F"
     CurrentSystem=NES
     CurrentRom=Mario.nes
-    romfilter="-name \"*$(echo "$CurrentRom" | sed -e 's_\[_\\\[_g' -e 's_\]_\\\]_g')*\""
     find() { echo "find called" >> "$TMP/calls"; command find "$@"; }
     : > "$TMP/calls"
     out=$(rom_files)
@@ -16246,15 +16310,43 @@ for f in scrap_screenscraper.sh scrap_launchbox.sh scrap_retroarch.sh; do
     check "$f: (not Super Mario.nes)" test ! -s "$TMP/calls"
     unset -f find
     CurrentRom="Zelda X.nes"
-    romfilter="-name \"*$(echo "$CurrentRom" | sed -e 's_\[_\\\[_g' -e 's_\]_\\\]_g')*\""
     out=$(rom_files)
     check "$f: in a subfolder, found as before ($out)" test "$out" = "$TMP/Roms/NES/Hacks/Zelda X.nes"
-    CurrentRom=""; romfilter=""
+    # The name went through eval: a game in a subfolder could run a command
+    for n in 'Hack $(touch run).nes' 'Hack `touch run`.nes' "Mario's [!] (U).nes" 'A & B; "$HOME".nes'; do
+        : > "$TMP/Roms/NES/Hacks/$n"
+        CurrentRom=$n
+        out=$(cd "$TMP" && rom_files)
+        check "$f: found by its name: $n" test "$out" = "$TMP/Roms/NES/Hacks/$n"
+        rm -f "$TMP/Roms/NES/Hacks/$n"
+    done
+    check "$f: nothing in a name is run" test ! -e "$TMP/run"
+    CurrentRom=""
     out=$(rom_files | sort | tr '\n' '|')
     check "$f: the whole console as before" test "$out" = "$TMP/Roms/NES/Hacks/Zelda X.nes|$TMP/Roms/NES/Mario.nes|$TMP/Roms/NES/Super Mario.nes|"
     unset -f rom_files
 done
-unset CurrentSystem CurrentRom romfilter out
+unset CurrentSystem CurrentRom out n
+end
+
+# Background scraping: the jobs are written to a script that Scraper.sh runs.
+# The names were in double quotes there: "Game $(reboot).zip" was run.
+begin scraper_background_jobs_do_not_run_the_names
+SCRAPER_MENU="$ROOT/static/build/.tmp_update/script/scraper/menu.sh"
+eval "$(sed -n '/^Shell_Quote () {/,/^}/p; /^Background_Job () {/,/^}/p' "$SCRAPER_MENU" |
+    sed "s#/tmp/scraper_script.sh#$TMP/jobs.sh#; s#/mnt/SDCARD/.tmp_update/script/scraper#$TMP#")"
+printf '#!/bin/sh\nprintf "%%s|%%s|%%s\\n" "$#" "$1" "$2" >> "%s/got"\n' "$TMP" > "$TMP/scrap_test.sh"
+chmod +x "$TMP/scrap_test.sh"
+: > "$TMP/want"
+for n in 'Game $(touch run).zip' 'Game `touch run`.zip' "Mario's Game's [!] (U).nes" "'" "''; touch run; '" 'a "b" \c $HOME & d.gb' ''; do
+    Background_Job test 'G$(touch run)B' "$n"
+    printf '%s\n' "2|G\$(touch run)B|$n" >> "$TMP/want"
+done
+(cd "$TMP" && sh "$TMP/jobs.sh")
+check "every name reaches the scraper as it is" cmp -s "$TMP/want" "$TMP/got"
+check "nothing in a name is run" test ! -e "$TMP/run"
+check "every job is written that way" test "$(grep -c '>> */tmp/scraper_script.sh' "$SCRAPER_MENU")" = 1
+unset -f Shell_Quote Background_Job
 end
 
 # Game Info: .gameinfo_none (what ScreenScraper has not got) was read whole,

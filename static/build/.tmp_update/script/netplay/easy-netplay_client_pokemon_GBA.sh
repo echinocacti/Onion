@@ -17,6 +17,7 @@ CurDate=$(date +%Y%m%d_%H%M%S)
 ## Source global utils
 logfile=pokemon_link
 . $sysdir/script/log.sh
+. "$sysdir/script/netplay/netplay_ftp.sh"
 
 log "-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* Easy Netplay Pokemon Client GBA -*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*"
 
@@ -24,7 +25,7 @@ log "-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* Easy Netplay Pokemon Client GBA -*
 ##Setup.##
 ##########
 
-# Wait for the host to tell us it's ready, this happens just before it starts its RA session and we look in /tmp for a file indicator (file removed in host script cleanup)
+# Wait for the host to tell us it's ready, this happens just before it starts its RA session and we look in the inbox for a file indicator
 wait_for_host() {
 
     local counter=0
@@ -33,10 +34,10 @@ wait_for_host() {
     while true; do
         sync
         check_stop
-        for file in /tmp/host_ready; do
+        for file in "$netplay_inbox/host_ready"; do
             if [ -f "$file" ]; then
                 build_infoPanel_and_log "Message from host" "Setup complete"
-                rm /tmp/host_ready # be ready for the second use of host_ready flag
+                rm "$netplay_inbox/host_ready" # be ready for the second use of host_ready flag
                 break 2
             fi
         done
@@ -99,8 +100,8 @@ cleanup() {
 
     # Remove some files we prepared and received
     log "Removing stale files"
-    rm "/tmp/host_ready"
     rm "/tmp/stop_now"
+    rm -rf "$netplay_ftp_root"
     rm "/tmp/wpa_supplicant.conf_bk"
     rm "/tmp/dismiss_info_panel"
     sync
@@ -124,7 +125,7 @@ notify_stop() {
 # Check stop, if the client tells us to stop we will.
 check_stop() {
     sync
-    if [ -e "/tmp/stop_now" ]; then
+    if [ -e "$netplay_inbox/stop_now" ]; then
         build_infoPanel_and_log "Message from client" "The host has had a problem setting up the session"
         sleep 2
         cleanup
@@ -145,18 +146,14 @@ notify_peer() {
     fi
 }
 
-# We'll need FTP to transfer files
+# We'll need FTP for the signals. Only the inbox is on it (netplay_ftp.sh)
 start_ftp() {
     if is_running bftpd; then
         log "FTP already running, killing to rebind"
-        bftpd_p=$(ps | grep bftpd | grep -v grep | awk '{for(i=4;i<=NF;++i) printf $i" "}')
         killall -9 bftpd
-        killall -9 tcpsvd
-        tcpsvd -E 0.0.0.0 21 ftpd -w / &
-    else
-        tcpsvd -E 0.0.0.0 21 ftpd -w / &
-        log "Starting FTP server"
     fi
+    log "Starting FTP server"
+    netplay_ftp_start
 }
 
 # This will restore the users original ftp state

@@ -248,11 +248,6 @@ IFS='
 set -f
 # =================
 
-if ! [ -z "$CurrentRom" ]; then
-    romfilter="-name \"*$(echo "$CurrentRom" | sed -e 's_\[_\\\[_g' -e 's_\]_\\\]_g')*\""
-fi
-
-
 #Roms loop
 # New UI (progressUI, PROGRESS_UI set by the scraper's menu): how many games
 # there are, on stderr so it reaches the progress screen (2>&1) and not the
@@ -271,9 +266,17 @@ rom_files() {
         echo "/mnt/SDCARD/Roms/$CurrentSystem/$CurrentRom"
         return
     fi
-    eval "find /mnt/SDCARD/Roms/$CurrentSystem -maxdepth 2 -type f \
+    # The name goes to find as it is, its [ and ] escaped (the only pattern
+    # characters a FAT name can have). It used to go through eval, which ran
+    # a $(...) in the name of a game.
+    if [ -n "$CurrentRom" ]; then
+        set -- -name "*$(printf '%s' "$CurrentRom" | sed 's/[][]/\\&/g')*"
+    else
+        set --
+    fi
+    find "/mnt/SDCARD/Roms/$CurrentSystem" -maxdepth 2 -type f \
 	! -name '.*' ! -name '*.xml' ! -name '*.miyoocmd' ! -name '*.cfg' ! -name '*.db' \
-	! -path '*/Imgs/*' ! -path '*/.*/*' $romfilter"
+	! -path '*/Imgs/*' ! -path '*/.*/*' "$@"
 }
 
 for file in $(rom_files | progress_total); do
